@@ -1,8 +1,9 @@
 // Nobunaga's Ambition: Ranseiki with Power Up Kit (Steam 628120), English. One source, two programs (csc of the .NET Framework):
 //   full setup (tools/build_installer.py): carries the finished English files. Not for sharing.
 //   public patch (/define:PUBLIC, public/build_public.py): carries only the differences (.delta, see Formats.cs); the English files are made from the player's own copy of the game.
-// Window: double click. Command line: --check|--install|--install-fullscreen|--remove "<game folder>" (writes installer.log next to the exe; exit code 0 = fine).
-// No backup: Steam's "Verify integrity of game files" brings the Japanese files back; --remove takes away what the setup added.
+// Window: double click. Command line: --check|--install|--install-fullscreen "<game folder>" (writes installer.log next to the exe; exit code 0 = fine).
+// No backup: Steam's "Verify integrity of game files" brings the Japanese files back; the added files (Old = "-") stay behind then and can be deleted.
+// By default the game runs in a window (cnc-ddraw, Alt+Enter: full screen); without that option it uses its own full screen, which goes wrong with several monitors, also in the original.
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Drawing; using System.IO; using System.IO.Compression;
 using System.Linq; using System.Reflection; using System.Security.Cryptography; using System.Text; using System.Text.RegularExpressions; using System.Threading; using System.Threading.Tasks; using System.Windows.Forms; using Microsoft.Win32;
 #if PUBLIC
@@ -10,7 +11,7 @@ using System.Linq; using System.Reflection; using System.Security.Cryptography; 
 #else
 [assembly: AssemblyTitle("Nobunaga's Ambition: Ranseiki - English translation")]
 #endif
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 class Stop : Exception { public Stop(string m) : base(m) { } }
 class Item { public string Path, Old, New, Kind, Src, SrcHash; public long Size; public bool Win, Keep; }   // Old = "-": not in the original game; New = "=": must be unchanged; Win: only for playing in a window; Keep: settings, the player may change them
@@ -53,6 +54,8 @@ class Engine {
         foreach (var i in Files) { var h = Hash(P(g, i.Path)); r[i] = h == i.New || i.Keep && h != "-" ? 'E' : h == i.Old ? 'J' : 'X'; Progress(++n * 100 / Files.Count); }
         return r;
     }
+    public bool English(string g) { return Files.Any(i => i.Old != "-" && Hash(P(g, i.Path)) == i.New); }
+    public bool HasWindow(string g) { return Files.Any(i => i.Win && !i.Keep && Hash(P(g, i.Path)) == i.New); }
     public string Check(string g) {
         Basics(g); foreach (var i in Must) if (Hash(P(g, i.Path)) != i.Old) throw new Stop(i.Path + " is a different version from the one this translation was made for. Nothing was changed.");
         var s = Scan(g); var main = Files.Where(i => !i.Win).ToList(); int e = main.Count(i => s[i] == 'E'), j = main.Count(i => s[i] == 'J'); bool w = Files.Any(i => i.Win && s[i] == 'E');
@@ -94,24 +97,17 @@ class Engine {
         } catch (Exception e) {
             throw new Stop(e.Message + "\r\n" + (swapping ? "Some files are already changed. " + VERIFY + ", then install again." : "Nothing was changed. If the game is open, close it and try again. If permission is missing, right-click the setup and choose \"Run as administrator\"."));
         } finally { foreach (var i in put) try { Del(P(g, i.Path) + ".new~"); Tidy(g, i.Path); } catch (Exception) { } }
-        OldBackup(g); Log("Done. The game is in English now" + (window ? " and runs in a window (Alt+Enter: full screen)." : ".") + "\r\nTo go back to Japanese: click \"Remove\", then let Steam verify the game files.");
+        OldBackup(g); Log("Done. The game is in English now" + (window ? " and runs in a window (Alt+Enter: full screen)." : ".") + "\r\nTo go back to Japanese: " + VERIFY + ".");
     }
     // the first setup (26 December 2026) kept the Japanese files in the game folder; Steam has them, so this copy goes (only files that are exactly the original ones)
     void OldBackup(string g) {
         var d = Path.Combine(g, "Japanese backup"); if (!Directory.Exists(d)) return; foreach (var i in Files.Where(i => i.Old != "-" && Hash(P(d, i.Path)) == i.Old)) { Del(P(d, i.Path)); Tidy(d, i.Path); }
         if (!Directory.EnumerateFileSystemEntries(d).Any()) { Directory.Delete(d); Log("The old \"Japanese backup\" folder is gone; Steam has these files."); }
     }
-    // takes away the added files; true: English files are left that Steam has to replace
-    public bool Remove(string g) {
-        Log("Checking the game..."); Log(Check(g)); var s = Scan(g); var del = Files.Where(i => i.Old == "-" && (s[i] == 'E' || !i.Win && s[i] == 'X')).ToList(); bool left = Files.Any(i => i.Old != "-" && s[i] != 'J');
-        try { foreach (var i in del) Free(P(g, i.Path)); } catch (Exception e) { throw new Stop(e.Message + "\r\nNothing was changed. If the game is open, close it and try again."); }
-        foreach (var i in del) { Del(P(g, i.Path)); Tidy(g, i.Path); }
-        Log((del.Count > 0 ? "The " + del.Count + " added files are gone." : "There are no added files.") + (left ? "\r\nNow let Steam bring the Japanese files back (the game does not run before that): " + VERIFY + "." : " The game is Japanese.")); return left;
-    }
 }
 
 class Win : Form {
-    Engine e = new Engine(); TextBox dir = new TextBox(), log = new TextBox(); Button br = new Button(), ins = new Button(), res = new Button(); CheckBox win = new CheckBox(); ProgressBar bar = new ProgressBar();
+    Engine e = new Engine(); TextBox dir = new TextBox(), log = new TextBox(); Button br = new Button(), ins = new Button(); CheckBox win = new CheckBox(); ProgressBar bar = new ProgressBar();
     public Win() {
 #if PUBLIC
         Text = "Nobunaga's Ambition: Ranseiki - unofficial English patch " + e.Version;
@@ -120,15 +116,15 @@ class Win : Form {
 #endif
         Font = new Font("Segoe UI", 9f); AutoScaleMode = AutoScaleMode.Font; ClientSize = new Size(620, 360); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
         var l = new Label { Text = "Folder of the game (Steam):", Left = 14, Top = 14, AutoSize = true }; dir.SetBounds(14, 36, 492, 24); br.SetBounds(514, 34, 92, 27); br.Text = "Browse...";
-        win.SetBounds(14, 68, 592, 24); win.Text = "Play in a window instead of full screen (recommended; tested this way)"; win.Checked = true; ins.SetBounds(14, 100, 200, 34); ins.Text = "Install English"; res.SetBounds(224, 100, 200, 34); res.Text = "Remove (back to Japanese)";
-        bar.SetBounds(14, 144, 592, 16); log.SetBounds(14, 170, 592, 176); log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical; Controls.AddRange(new Control[] { l, dir, br, win, ins, res, bar, log });
+        win.SetBounds(14, 68, 592, 24); win.Text = "Play in a window (recommended; Alt+Enter: full screen)"; win.Checked = true; var h = new Label { Text = "Without the tick the game uses its own full screen. With several monitors that can leave\r\nthe main one black and show the game on another.", Left = 31, Top = 92, AutoSize = true, ForeColor = SystemColors.GrayText }; ins.SetBounds(14, 134, 200, 34); ins.Text = "Install English";
+        bar.SetBounds(14, 178, 592, 16); log.SetBounds(14, 204, 592, 142); log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical; Controls.AddRange(new Control[] { l, dir, br, win, h, ins, bar, log });
         e.Log = s => BeginInvoke((Action)(() => log.AppendText(s + "\r\n"))); e.Progress = p => BeginInvoke((Action)(() => bar.Value = Math.Max(0, Math.Min(100, p))));
         br.Click += (o, a) => { using (var f = new FolderBrowserDialog { SelectedPath = dir.Text, Description = "Folder with " + Engine.EXE }) if (f.ShowDialog(this) == DialogResult.OK) dir.Text = f.SelectedPath; };
-        ins.Click += (o, a) => { string g = dir.Text; bool w = win.Checked; Run(() => e.Install(g, w)); }; res.Click += (o, a) => { string g = dir.Text; Run(() => { if (e.Remove(g)) { e.Log("Asking Steam to verify the game..."); Process.Start("steam://validate/628120"); } }); };
-        Shown += (o, a) => { dir.Text = Engine.FindGame(); string g = dir.Text; if (g == "") log.AppendText("The game was not found by itself. Please choose its folder.\r\n"); else Run(() => e.Log(e.Check(g))); };
+        ins.Click += (o, a) => { string g = dir.Text; bool w = win.Checked; Run(() => e.Install(g, w)); };
+        Shown += (o, a) => { dir.Text = Engine.FindGame(); string g = dir.Text; if (g == "") log.AppendText("The game was not found by itself. Please choose its folder.\r\n"); else Run(() => { e.Log(e.Check(g)); bool w = e.HasWindow(g) || !e.English(g); BeginInvoke((Action)(() => win.Checked = w)); }); };      // the tick shows how the game is set up now; on for a fresh install
         FormClosing += (o, a) => { if (!ins.Enabled) a.Cancel = true; };
     }
-    void On(bool v) { ins.Enabled = res.Enabled = br.Enabled = dir.Enabled = win.Enabled = v; }
+    void On(bool v) { ins.Enabled = br.Enabled = dir.Enabled = win.Enabled = v; }
     void Run(Action w) {
         On(false); bar.Value = 0;
         new Thread(() => { string m = null; try { w(); } catch (UnauthorizedAccessException x) { m = "No permission: " + x.Message + "\r\nClose the game, or right-click the setup and choose \"Run as administrator\"."; } catch (Exception x) { m = x.Message; }
@@ -138,7 +134,7 @@ class Win : Form {
 static class Program {
     [STAThread] static int Main(string[] a) {
         if (a.Length == 2 && a[0].StartsWith("--")) { var e = new Engine(); var L = new StringBuilder(); e.Log = s => L.AppendLine(s); int rc = 0;
-            try { if (a[0] == "--install") e.Install(a[1], true); else if (a[0] == "--install-fullscreen") e.Install(a[1], false); else if (a[0] == "--remove") e.Remove(a[1]); else if (a[0] == "--check") L.AppendLine(e.Check(a[1])); else rc = 2; } catch (Exception x) { L.AppendLine("STOPPED: " + x.Message); rc = 1; }
+            try { if (a[0] == "--install") e.Install(a[1], true); else if (a[0] == "--install-fullscreen") e.Install(a[1], false); else if (a[0] == "--check") L.AppendLine(e.Check(a[1])); else rc = 2; } catch (Exception x) { L.AppendLine("STOPPED: " + x.Message); rc = 1; }
             File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "installer.log"), L.ToString()); return rc; }
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); Application.Run(new Win()); return 0;
     }

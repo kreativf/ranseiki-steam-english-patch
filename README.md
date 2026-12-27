@@ -17,14 +17,17 @@ A free fan translation of the PC version ([Steam app 628120](https://store.steam
 2. Download `Ranseiki-English-Patch.exe` from the [Releases page](../../releases/latest) and start it. It looks for the Steam game by itself; otherwise choose the folder with `Nobunaga9WPK.exe`.
 3. Click **Install English**.
 
-With the tick box on, the game runs in a window (Alt+Enter: full screen), using [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw) 7.1 by FunkyFr3sh. The translation was tested in the window, and full screen with Alt+Enter was looked at too. Without the tick the game uses its own full screen; that was not tested.
+The game then runs in a window, and Alt+Enter switches between window and full screen. This uses [cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw) 7.1 by FunkyFr3sh. If you take out the tick at **Play in a window** before installing, the game uses its own full screen like the original.
+
+**More than one monitor?** Keep the tick. The game's own full screen can leave the main monitor black and show the picture in a corner of another one. The untouched Japanese game does the same.
 
 Windows may warn about an unknown publisher, because the program is not signed. The full source is in `src`, and `src/build.cmd` builds the same program with the compiler that comes with Windows.
 
 If you use another patch or mod, let Steam verify the game files first. The patch needs the original files and stops, without changing anything, if it finds others.
 
 ## Back to Japanese
-Start the patch again and click **Remove (back to Japanese)**. It takes away the files it added and asks Steam to verify the game, which brings the Japanese files back. No backup is made.
+1. Steam > right-click the game > Properties > Installed Files > *Verify integrity of game files*. No backup is made.
+2. Delete `KOEILWO.dll` and `WINSPOOL.DRV` in the game's folder. Steam does not remove them, and `WINSPOOL.DRV` keeps the launcher in English. If you kept the window option, delete `ddraw.dll`, `ddraw.ini` and the folder `Shaders` too. Do not delete any of these while the patch is installed. `KOEILW.dll` (without the second O) belongs to the game.
 
 If Steam updates or verifies the game, install the patch again.
 
