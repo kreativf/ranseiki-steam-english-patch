@@ -11,20 +11,20 @@ using System.Linq; using System.Reflection; using System.Security.Cryptography; 
 #else
 [assembly: AssemblyTitle("Nobunaga's Ambition: Ranseiki - English translation")]
 #endif
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 class Stop : Exception { public Stop(string m) : base(m) { } }
-class Item { public string Path, Old, New, Kind, Src, SrcHash; public long Size; public bool Win, Keep; }   // Old = "-": not in the original game; New = "=": must be unchanged; Win: only for playing in a window; Keep: settings, the player may change them
+class Item { public string Path, Old, New, Kind, Src, SrcHash, Delta; public long Size; public bool Win, Keep; }   // Old = "-": not in the original game; New = "=": must be unchanged; Win: only for playing in a window; Keep: settings, the player may change them
 
 class Engine {
     public const string EXE = "Nobunaga9WPK.exe", VERIFY = "Steam > right-click the game > Properties > Installed Files > \"Verify integrity of game files\"";
     public Action<string> Log = s => { }; public Action<int> Progress = p => { };
-    public List<Item> Files = new List<Item>(), Must = new List<Item>(); public string Version = "";
+    public List<Item> Files = new List<Item>(), Must = new List<Item>(), Ups = new List<Item>(); public string Version = "";
     static Stream Res(string n) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(n); }
     public Engine() {
         using (var r = new StreamReader(Res("manifest.txt"), Encoding.UTF8)) { string l; Version = r.ReadLine();
             while ((l = r.ReadLine()) != null) { var c = l.Split('\t'); if (c.Length < 5) continue; var i = new Item { Old = c[0], New = c[1], Size = long.Parse(c[2]), Win = c[3].Contains("w"), Keep = c[3].Contains("k"), Path = c[4] };
-                if (c.Length > 7) { i.Kind = c[5]; i.Src = c[6]; i.SrcHash = c[7]; } (i.New == "=" ? Must : Files).Add(i); } }
+                if (c.Length > 7) { i.Kind = c[5]; i.Src = c[6]; i.SrcHash = c[7]; i.Delta = i.Path + ".delta"; } if (c[3].Contains("u")) { i.Delta = "update/" + i.Old.Substring(0, 12) + "/" + i.Delta; Ups.Add(i); } else (i.New == "=" ? Must : Files).Add(i); } }
     }
     static string Hex(byte[] b) { return BitConverter.ToString(b).Replace("-", "").ToLower(); }
     public static string Hash(string f) { if (!File.Exists(f)) return "-"; using (var s = SHA256.Create()) using (var i = File.OpenRead(f)) return Hex(s.ComputeHash(i)); }
@@ -48,10 +48,10 @@ class Engine {
             string f = null; try { f = p.MainModule.FileName; } catch (Exception) { }
             if (f == null || string.Equals(Path.GetFullPath(Path.GetDirectoryName(f)), Path.GetFullPath(g).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) throw new Stop("The game or its launcher is running. Please close it first."); }
     }
-    // state of every file: J original Japanese, E this English version, X anything else (an older English version, missing ...)
+    // state of every file: J original Japanese, E this English version, U an older English version the public patch can update (Ups: Old = its checksum), X anything else (missing ...)
     public Dictionary<Item, char> Scan(string g) {
         var r = new Dictionary<Item, char>(); int n = 0;
-        foreach (var i in Files) { var h = Hash(P(g, i.Path)); r[i] = h == i.New || i.Keep && h != "-" ? 'E' : h == i.Old ? 'J' : 'X'; Progress(++n * 100 / Files.Count); }
+        foreach (var i in Files) { var h = Hash(P(g, i.Path)); r[i] = h == i.New || i.Keep && h != "-" ? 'E' : h == i.Old ? 'J' : Ups.Any(u => u.Path == i.Path && u.Old == h) ? 'U' : 'X'; Progress(++n * 100 / Files.Count); }
         return r;
     }
     public bool English(string g) { return Files.Any(i => i.Old != "-" && Hash(P(g, i.Path)) == i.New); }
@@ -59,14 +59,14 @@ class Engine {
     public string Check(string g) {
         Basics(g); foreach (var i in Must) if (Hash(P(g, i.Path)) != i.Old) throw new Stop(i.Path + " is a different version from the one this translation was made for. Nothing was changed.");
         var s = Scan(g); var main = Files.Where(i => !i.Win).ToList(); int e = main.Count(i => s[i] == 'E'), j = main.Count(i => s[i] == 'J'); bool w = Files.Any(i => i.Win && s[i] == 'E');
-        return (e == main.Count ? "English translation is installed" : j == main.Count ? "Original Japanese game" : e + " of " + main.Count + " files are English, " + j + " Japanese, " + (main.Count - e - j) + " other") + (w ? ", played in a window." : ".");
+        int up = main.Count(i => s[i] == 'U'); return (e == main.Count ? "English translation is installed" : up > 0 && e + up == main.Count ? "An older version of the English translation is installed" : j == main.Count ? "Original Japanese game" : e + " of " + main.Count + " files are English, " + j + " Japanese, " + (main.Count - e - j) + " other") + (w ? ", played in a window." : ".");
     }
     static void Free(string f) { if (File.Exists(f)) { File.SetAttributes(f, FileAttributes.Normal); using (File.Open(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } } }    // throws if in use
     static void Del(string f) { if (File.Exists(f)) { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } }
     static void Tidy(string g, string rel) { for (var d = Path.GetDirectoryName(P(g, rel)); d.Length > g.TrimEnd('\\').Length && Directory.Exists(d) && !Directory.EnumerateFileSystemEntries(d).Any(); d = Path.GetDirectoryName(d)) Directory.Delete(d); }
 #if PUBLIC
     static byte[] Make(ZipArchive z, Item i, string g) {          // the English file, made from the original one and the differences
-        byte[] d; lock (z) { var m = new MemoryStream(); using (var e = z.GetEntry(i.Path + ".delta").Open()) e.CopyTo(m); d = m.ToArray(); }
+        byte[] d; lock (z) { var m = new MemoryStream(); using (var e = z.GetEntry(i.Delta).Open()) e.CopyTo(m); d = m.ToArray(); }
         var a = i.Src == "-" ? new byte[0] : File.ReadAllBytes(P(g, i.Src)); if (i.Src != "-" && Hash(a) != i.SrcHash) throw new Stop("Not the original file: " + i.Src);
         return Formats.Close(i.Kind, Formats.Apply(Formats.Open(i.Kind, a), d, (int)i.Size));
     }
@@ -80,16 +80,16 @@ class Engine {
         var w = put.FirstOrDefault(i => i.Win && s[i] == 'X'); if (w != null) throw new Stop(w.Path + " is already there (another window tool?). Nothing was changed.\r\nRemove it first, or install without the window option.");
 #if PUBLIC
         var x = put.Where(i => i.Old != "-" && s[i] == 'X').ToList(); if (x.Count > 0) throw new Stop(x.Count + " file(s) are neither original nor from this version of the patch, e.g. " + x[0].Path + ".\r\nThe patch needs the original game: " + VERIFY + ", then install again. Nothing was changed.");
-        foreach (var i in put) if (i.Src != "-" && Hash(P(g, i.Src)) != i.SrcHash) throw new Stop("The original " + i.Src + " is needed. " + VERIFY + ", then install again. Nothing was changed.");
+        foreach (var i in put) if (s[i] != 'U' && i.Src != "-" && Hash(P(g, i.Src)) != i.SrcHash) throw new Stop("The original " + i.Src + " is needed. " + VERIFY + ", then install again. Nothing was changed.");
 #endif
         if (put.Count == 0 && del.Count == 0) { OldBackup(g); Log("The translation is already installed."); return; }
         if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(g))).AvailableFreeSpace < 400000000) throw new Stop("Not enough free disk space (about 400 MB needed). Nothing was changed.");
-        Log("Installing " + put.Count + " files..."); bool swapping = false; int n = 0;
+        var old = put.Where(i => s[i] == 'U').ToDictionary(i => i, i => { var h = Hash(P(g, i.Path)); return Ups.First(u => u.Path == i.Path && u.Old == h); }); Log("Installing " + put.Count + " files..."); bool swapping = false; int n = 0;
         try {
             foreach (var i in put.Concat(del)) Free(P(g, i.Path));
             using (var z = new ZipArchive(Res("payload.zip"), ZipArchiveMode.Read))
                 try { Parallel.ForEach(put, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Math.Min(3, Environment.ProcessorCount - 1)) }, i => {
-                    var b = Make(z, i, g); if (Hash(b) != i.New) throw new Stop("The file came out wrong (checksum): " + i.Path); var t = P(g, i.Path) + ".new~"; Directory.CreateDirectory(Path.GetDirectoryName(t)); Del(t); File.WriteAllBytes(t, b); if (Hash(t) != i.New) throw new Stop("Writing failed (checksum): " + i.Path); Progress(Interlocked.Increment(ref n) * 90 / put.Count); }); }
+                    var b = Make(z, s[i] == 'U' ? old[i] : i, g); if (Hash(b) != i.New) throw new Stop("The file came out wrong (checksum): " + i.Path); var t = P(g, i.Path) + ".new~"; Directory.CreateDirectory(Path.GetDirectoryName(t)); Del(t); File.WriteAllBytes(t, b); if (Hash(t) != i.New) throw new Stop("Writing failed (checksum): " + i.Path); Progress(Interlocked.Increment(ref n) * 90 / put.Count); }); }
                 catch (AggregateException a) { throw a.Flatten().InnerExceptions[0]; }
             foreach (var i in put.Concat(del)) Free(P(g, i.Path));
             swapping = true; foreach (var i in put) { var f = P(g, i.Path); Del(f); File.Move(f + ".new~", f); }

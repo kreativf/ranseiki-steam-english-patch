@@ -23,6 +23,8 @@ The game then runs in a window, and Alt+Enter switches between window and full s
 
 Windows may warn about an unknown publisher, because the program is not signed. The full source is in `src`, and `src/build.cmd` builds the same program with the compiler that comes with Windows.
 
+To update from an older version of this patch, just install the new one over it.
+
 If you use another patch or mod, let Steam verify the game files first. The patch needs the original files and stops, without changing anything, if it finds others.
 
 ## Back to Japanese
